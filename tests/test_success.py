@@ -1,3 +1,4 @@
+import sys
 from logic import process_autobiography
 from ai_service import fake_ai
 
