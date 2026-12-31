@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 自傳修飾小幫手</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #222; }
+    h1 { margin-bottom: 0.25rem; }
+    .hint { color: #555; margin-top: 0; }
+    label { display: block; font-weight: 600; margin-top: 1rem; }
+    textarea, select, input { width: 100%; box-sizing: border-box; padding: 0.6rem; margin-top: 0.3rem; border: 1px solid #ccc; border-radius: 6px; font-size: 1rem; }
+    .row { display: flex; gap: 0.75rem; margin-top: 1rem; flex-wrap: wrap; }
+    button { padding: 0.65rem 1.2rem; border: none; border-radius: 6px; background: #2563eb; color: #fff; font-size: 1rem; cursor: pointer; }
+    button.secondary { background: #4b5563; }
+    .status { margin-top: 1rem; padding: 0.75rem; border-radius: 6px; background: #f3f4f6; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <h1>AI 自傳修飾小幫手</h1>
+  <p class="hint">請貼上 50–800 字的自傳或申請動機，選擇語氣後點擊開始改寫。</p>
+
+  <label for="apiKey">Groq API Key（選填；留空或點示範模式可直接使用 Fake AI）</label>
+  <input id="apiKey" type="password" placeholder="gsk_..." />
+
+  <label for="textInput">原文輸入</label>
+  <textarea id="textInput" rows="8" placeholder="請輸入 50–800 字的自傳或申請動機..."></textarea>
+
+  <label for="toneSelect">語氣</label>
+  <select id="toneSelect">
+    <option value="正式">正式</option>
+    <option value="親切">親切</option>
+    <option value="簡潔">簡潔</option>
+    <option value="熱情">熱情</option>
+    <option value="謙虛">謙虛</option>
+    <option value="自信">自信</option>
+  </select>
+
+  <div class="row">
+    <button id="submitBtn">開始改寫</button>
+    <button id="demoBtn" class="secondary" type="button">使用示範模式（Fake AI）</button>
+  </div>
+
+  <div id="statusOutput" class="status">等待輸入...</div>
+
+  <label for="rewriteOutput">改寫結果</label>
+  <textarea id="rewriteOutput" rows="8" readonly></textarea>
+
+  <label for="suggestionsOutput">修改建議</label>
+  <textarea id="suggestionsOutput" rows="4" readonly></textarea>
+
+  <script>
+    const MIN_LENGTH = 50;
+    const MAX_LENGTH = 800;
+    const MAX_SUGGESTIONS = 3;
+    const MODEL_NAME = "openai/gpt-oss-20b";
+
+    function countChars(text) {
+      return text.replace(/\s+/g, "").length;
+    }
+
+    function parseAiResponse(rawText) {
+      if (!rawText.includes("改寫：")) return { rewrite: null, suggestions: [] };
+      const afterPrefix = rawText.split("改寫：").slice(1).join("改寫：");
+      const lines = afterPrefix.split(/\r?\n/);
+      const rewriteLines = [];
+      const suggestions = [];
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("建議：")) {
+          suggestions.push(trimmed);
+        } else {
+          rewriteLines.push(line);
+        }
+      }
+      return {
+        rewrite: rewriteLines.join("\n").trim(),
+        suggestions: suggestions.slice(0, MAX_SUGGESTIONS),
+      };
+    }
+
+    function fakeAi(tone) {
+      return `改寫：這是一段以「${tone}」語氣改寫後的示範內容，完整保留了原本的經歷重點並強化整體流暢度。\n建議：可以增加具體數據或成果。\n建議：段落結構可以更精簡。\n建議：結尾可加強申請動機。`;
+    }
+
+    async function callGroqAi(text, tone, apiKey) {
+      const prompt =
+        `請將以下自傳或申請動機改寫成「${tone}」的語氣，不要捏造原文沒有的經歷，並提供 3 條修改建議。\n` +
+        `格式要求：\n1. 先寫「改寫：」再接改寫後的全文（可以分段）。\n2. 全文寫完後，每一行以「建議：」開頭寫一條建議。\n\n原文：\n${text}`;
+
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: MODEL_NAME,
+          messages: [{ role: "user", content: prompt }],
+        }),
+      });
+      if (!res.ok) throw new Error("API error");
+      const data = await res.json();
+      return data.choices?.[0]?.message?.content || "";
+    }
+
+    async function run(useFake) {
+      const text = document.getElementById("textInput").value;
+      const tone = document.getElementById("toneSelect").value;
+      const apiKey = document.getElementById("apiKey").value.trim();
+      const statusEl = document.getElementById("statusOutput");
+      const rewriteEl = document.getElementById("rewriteOutput");
+      const suggestEl = document.getElementById("suggestionsOutput");
+
+      rewriteEl.value = "";
+      suggestEl.value = "";
+
+      if (!text || !text.trim()) {
+        statusEl.textContent = "請先貼上自傳內容。";
+        return;
+      }
+      const origLen = countChars(text);
+      if (origLen < MIN_LENGTH) {
+        statusEl.textContent = `內容太短，請至少寫 ${MIN_LENGTH} 字。`;
+        return;
+      }
+      if (origLen > MAX_LENGTH) {
+        statusEl.textContent = `內容太長，請在 ${MAX_LENGTH} 字以內。`;
+        return;
+      }
+
+      statusEl.textContent = "處理中...";
+      let rawReply = "";
+      try {
+        rawReply = (useFake || !apiKey) ? fakeAi(tone) : await callGroqAi(text, tone, apiKey);
+      } catch (e) {
+        statusEl.textContent = "AI 暫時無法回應，請稍後再試。";
+        return;
+      }
+
+      const { rewrite, suggestions } = parseAiResponse(rawReply);
+      if (rewrite === null) {
+        statusEl.textContent = "AI 回覆格式不正確，請再試一次。";
+        return;
+      }
+
+      const newLen = countChars(rewrite);
+      let msg = `改寫完成，共 ${newLen} 字。`;
+      if (newLen > origLen * 1.5) msg += "改寫後比原文長很多，請確認內容。";
+      msg += "送出前請再自己讀一遍。";
+
+      statusEl.textContent = msg;
+      rewriteEl.value = rewrite;
+      suggestEl.value = suggestions.join("\n");
+    }
+
+    document.getElementById("submitBtn").addEventListener("click", () => run(false));
+    document.getElementById("demoBtn").addEventListener("click", () => run(true));
+  </script>
+</body>
+</html>
